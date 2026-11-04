@@ -1,0 +1,21 @@
+{
+  "name": "digital-public-library-and-book-exchange",
+  "version": "1.0.0",
+  "description": "Digital Public Library and Book Exchange System - Web-based community and school book sharing platform",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "keywords": [
+    "library",
+    "book-exchange",
+    "p2p",
+    "community",
+    "schools",
+    "donations"
+  ],
+  "author": "",
+  "license": "MIT"
+}
+
