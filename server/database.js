@@ -94,6 +94,44 @@ function initDatabase() {
       FOREIGN KEY(school_id) REFERENCES users(id)
     );
   `);
+    // Add password_hash without deleting existing user records
+  const userColumns = db.prepare('PRAGMA table_info(users)').all();
+
+  if (!userColumns.some(column => column.name === 'password_hash')) {
+    db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
+  }
+   // Add account status for Admin freeze/unfreeze controls
+  const hasAccountStatus = db.prepare(
+  "PRAGMA table_info(users)"
+  ).all().some(column => column.name === 'account_status');
+
+  if (!hasAccountStatus) {
+  db.exec(`
+    ALTER TABLE users
+    ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'
+   `);
+  }
+
+  // Store authenticated sessions in SQLite
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_auth_sessions_token
+    ON auth_sessions(token_hash);
+  `);
+  // Migrate existing school_admin accounts to librarian
+  db.prepare(`
+  UPDATE users
+  SET role = 'librarian'
+  WHERE role = 'school_admin'
+  `).run();
 
   // Seed sample data if empty
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count;
@@ -113,8 +151,8 @@ function seedData() {
 
   insertUser.run('Priya Sharma', 'priya@community.org', 'reader', null, 15, 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150');
   insertUser.run('Rahul Verma', 'rahul@reading.org', 'reader', null, 8, 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150');
-  insertUser.run('Greenwood Community High School', 'librarian@greenwood.edu', 'school_admin', 'Greenwood High', 100, 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=150');
-  insertUser.run('St. Jude Children Academy', 'library@stjude.edu', 'school_admin', 'St. Jude Academy', 100, 'https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?w=150');
+  insertUser.run('Greenwood Community High School', 'librarian@greenwood.edu', 'librarian', 'Greenwood High', 100, 'https://images.unsplash.com/photo-1580582932707-520aed937b7b?w=150');
+  insertUser.run('St. Jude Children Academy', 'library@stjude.edu', 'librarian', 'St. Jude Academy', 100, 'https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?w=150');
   insertUser.run('System Admin', 'admin@libraryexchange.org', 'admin', 'Central Library Board', 999, 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150');
 
   // 2. Insert Books

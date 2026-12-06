@@ -1,3 +1,20 @@
 node_modules/
 .env
-.DS_store
+.env.*
+!.env.example
+.DS_Store
+
+# SQLite database and backups
+server/*.db
+server/*.db-*
+server/*.sqlite
+server/*.sqlite3
+
+# Backup files
+*.backup
+*.bak
+
+# Logs
+*.log
+# Local privileged account setup
+server/setup-privileged-account.js

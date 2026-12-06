@@ -3,235 +3,278 @@ const { useState, useEffect, useRef } = React;
 // ─── CONFIG ────────────────────────────────────────────────────────────────
 // ⚠️  Replace this with your actual Google OAuth Client ID
 // Get one free at: https://console.cloud.google.com → APIs & Services → Credentials
-const GOOGLE_CLIENT_ID = 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
-// ────────────────────────────────────────────────────────────────────────────
 
-// ─── Google Login Page ───────────────────────────────────────────────────────
 function LoginPage({ onLogin }) {
+  const [isRegister, setIsRegister] = useState(false);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-  const googleBtnRef = useRef(null);
 
-  useEffect(() => {
-    // Wait for the Google GSI script to load
-    const initGoogle = () => {
-      if (window.google && window.google.accounts) {
-        window.google.accounts.id.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: handleGoogleResponse,
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
-
-        // Render the official Google button
-        if (googleBtnRef.current) {
-          window.google.accounts.id.renderButton(googleBtnRef.current, {
-            type: 'standard',
-            shape: 'rectangular',
-            theme: 'outline',
-            text: 'continue_with',
-            size: 'large',
-            width: 320,
-            logo_alignment: 'left',
-          });
-        }
-      } else {
-        // Retry after 500ms if GSI not loaded yet
-        setTimeout(initGoogle, 500);
-      }
-    };
-    initGoogle();
-  }, []);
-
-  const handleGoogleResponse = (response) => {
-    setIsLoading(true);
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setError('');
+    setIsLoading(true);
+
     try {
-      // Decode the JWT credential token from Google
-      let profile;
-      if (window.jwtDecode) {
-        profile = window.jwtDecode(response.credential);
-      } else {
-        // Fallback: manual base64 decode of JWT payload
-        const payload = response.credential.split('.')[1];
-        const decoded = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
-        profile = JSON.parse(decoded);
+      const endpoint = isRegister
+        ? '/api/auth/register'
+        : '/api/auth/login';
+
+      const body = isRegister
+        ? { name, email, password }
+        : { email, password };
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(body)
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || 'Authentication failed.');
       }
 
-      const user = {
-        id: profile.sub,
-        name: profile.name,
-        email: profile.email,
-        avatar: profile.picture,
-        role: 'reader',
-        credits: 10,
-        institution: null,
-        isGoogleUser: true,
-      };
-
-      // Persist session to localStorage
-      localStorage.setItem('libri_google_user', JSON.stringify(user));
-      onLogin(user);
+      onLogin(data.user);
     } catch (err) {
-      console.error('Google login error:', err);
-      setError('Failed to sign in. Please try again.');
+      setError(err.message || 'Something went wrong. Please try again.');
+    } finally {
       setIsLoading(false);
     }
   };
 
-  // Demo bypass — no Google Client ID needed for testing
-  const handleDemoLogin = () => {
-    const demoUser = {
-      id: 'demo_user_1',
-      name: 'Demo Reader',
-      email: 'demo@librexchange.org',
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150',
-      role: 'reader',
-      credits: 10,
-      institution: null,
-      isGoogleUser: false,
-    };
-    localStorage.setItem('libri_google_user', JSON.stringify(demoUser));
-    onLogin(demoUser);
-  };
-
-  const isConfigured = GOOGLE_CLIENT_ID !== 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com';
-
   return (
     <div className="min-h-screen flex flex-col bg-gradient-to-br from-emerald-900 via-teal-900 to-slate-900">
-      {/* Decorative Background Pattern */}
       <div className="absolute inset-0 opacity-10 pointer-events-none select-none overflow-hidden">
         <div className="text-white text-9xl leading-none flex flex-wrap gap-8 p-8">
-          {['📖','📚','✍️','🔖','📜','🏛️','📕','📗','📘','📙'].map((e,i) => (
+          {['📖','📚','✏️','🔖','📜','🛠️','📕','📗','📘','📙'].map((e, i) => (
             <span key={i} className="opacity-50">{e}</span>
           ))}
         </div>
       </div>
 
-      {/* Login Card Centered */}
       <div className="flex-1 flex items-center justify-center px-4 py-12 relative z-10">
         <div className="w-full max-w-md">
 
-          {/* Logo & Title */}
           <div className="text-center mb-8">
             <div className="inline-flex items-center justify-center w-20 h-20 bg-gradient-to-tr from-emerald-400 to-teal-500 rounded-3xl shadow-2xl shadow-emerald-900/50 mb-4">
               <span className="text-4xl">📖</span>
             </div>
-            <h1 className="text-3xl font-extrabold text-white tracking-tight">LibriExchange</h1>
-            <p className="text-emerald-300 text-sm font-medium mt-1">Digital Public Library & Book Exchange Network</p>
+
+            <h1 className="text-3xl font-extrabold text-white tracking-tight">
+              LibriExchange
+            </h1>
+
+            <p className="text-emerald-300 text-sm font-medium mt-1">
+              Digital Public Library & Book Exchange Network
+            </p>
+
             <div className="flex items-center justify-center gap-4 mt-4 text-xs text-emerald-400">
-              <span>📚 8+ Books Online</span>
+              <span>📚 Community Books</span>
               <span>•</span>
               <span>🔄 P2P Swaps</span>
               <span>•</span>
-              <span>🎁 School Donations</span>
+              <span>🎓 School Donations</span>
             </div>
           </div>
 
-          {/* Login Card */}
           <div className="bg-white rounded-3xl shadow-2xl p-8">
-            <h2 className="text-xl font-bold text-slate-900 text-center">Welcome to the Library</h2>
+            <h2 className="text-xl font-bold text-slate-900 text-center">
+              {isRegister ? 'Create Your Account' : 'Welcome to the Library'}
+            </h2>
+
             <p className="text-slate-500 text-sm text-center mt-1 mb-6">
-              Sign in to read books online, borrow, exchange, and support school literacy drives.
+              {isRegister
+                ? 'Join the community and start sharing books.'
+                : 'Sign in to read, borrow, exchange and share books.'}
             </p>
 
-            {/* Google Sign-In Button Area */}
-            {isConfigured ? (
-              <div className="flex flex-col items-center gap-4">
-                {/* Official Google GSI Button rendered here */}
-                <div ref={googleBtnRef} className="w-full flex justify-center"></div>
-                {isLoading && (
-                  <p className="text-xs text-slate-500 animate-pulse">Signing you in...</p>
-                )}
-                {error && (
-                  <div className="w-full p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-700 font-medium text-center">
-                    ⚠️ {error}
-                  </div>
-                )}
-              </div>
-            ) : (
-              /* Show setup notice when Client ID is not yet configured */
-              <div className="mb-4">
-                <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl mb-4">
-                  <p className="text-xs font-bold text-amber-800 flex items-center gap-1.5 mb-2">
-                    ⚙️ Google Client ID Not Configured Yet
-                  </p>
-                  <p className="text-xs text-amber-700 leading-relaxed">
-                    To enable real Google Sign-In, open <code className="bg-amber-100 px-1 rounded font-mono">server/public/app.js</code> and replace <code className="bg-amber-100 px-1 rounded font-mono">YOUR_GOOGLE_CLIENT_ID</code> with your actual Client ID from Google Cloud Console.
-                  </p>
-                </div>
-              </div>
-            )}
+            <form onSubmit={handleSubmit} className="space-y-4">
 
-            {/* Divider */}
-            <div className="flex items-center gap-3 my-5">
-              <div className="flex-1 h-px bg-slate-200"></div>
-              <span className="text-xs text-slate-400 font-medium">or</span>
-              <div className="flex-1 h-px bg-slate-200"></div>
+              {isRegister && (
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">
+                    Full Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength="2"
+                    maxLength="80"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Enter your full name"
+                    autoComplete="name"
+                    className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  Email Address
+                </label>
+                <input
+                  type="email"
+                  required
+                  maxLength="254"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-700 mb-1">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={isRegister ? 10 : undefined}
+                  maxLength="128"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isRegister ? 'Minimum 10 characters' : 'Enter your password'}
+                  autoComplete={isRegister ? 'new-password' : 'current-password'}
+                  className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+
+              {error && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-bold text-sm shadow-sm transition"
+              >
+                {isLoading
+                  ? 'Please wait...'
+                  : isRegister
+                    ? 'Create Account'
+                    : 'Sign In'}
+              </button>
+            </form>
+
+            <div className="text-center mt-5">
+              <p className="text-sm text-slate-500">
+                {isRegister
+                  ? 'Already have an account?'
+                  : "Don't have an account?"}
+                {' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegister(!isRegister);
+                    setError('');
+                  }}
+                  className="font-bold text-emerald-700 hover:text-emerald-900"
+                >
+                  {isRegister ? 'Sign In' : 'Create Account'}
+                </button>
+              </p>
             </div>
 
-            {/* Demo Access Button (always visible) */}
-            <button
-              onClick={handleDemoLogin}
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-bold text-sm shadow-sm shadow-emerald-200 transition flex items-center justify-center gap-2"
-            >
-              <span>🚀</span>
-              <span>Continue as Demo User (No Sign-in)</span>
-            </button>
-
-            <p className="text-[11px] text-slate-400 text-center mt-4 leading-relaxed">
-              By signing in, you agree to use this platform for community reading and book sharing.
-              All books are shared freely for public education.
+            <p className="text-[11px] text-slate-400 text-center mt-5 leading-relaxed">
+              By continuing, you agree to use this platform for community reading and book sharing.
+              New accounts are registered as readers.
             </p>
           </div>
 
-          {/* Footer badges */}
           <div className="flex items-center justify-center gap-4 mt-6 text-emerald-400 text-xs">
-            <span>🔒 Secure Google Sign-In</span>
+            <span>🔒 Account Authentication</span>
             <span>•</span>
             <span>🌱 Free & Open Access</span>
-            <span>•</span>
-            <span>🏛️ Public Library</span>
           </div>
+
         </div>
       </div>
     </div>
   );
 }
 
+
 // ─── Main App Root Wrapper with Auth ─────────────────────────────────────────
+
 function AppRoot() {
-  const [googleUser, setGoogleUser] = useState(() => {
+  const [currentUser, setCurrentUser] = useState(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
+
+  useEffect(() => {
+    checkSession();
+  }, []);
+
+  const checkSession = async () => {
     try {
-      const saved = localStorage.getItem('libri_google_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch (e) {
-      return null;
+      const response = await fetch('/api/auth/me', {
+        credentials: 'same-origin'
+      });
+
+      if (!response.ok) {
+        setCurrentUser(null);
+        return;
+      }
+
+      const data = await response.json();
+      setCurrentUser(data.user);
+    } catch (error) {
+      console.error('Session check failed:', error);
+      setCurrentUser(null);
+    } finally {
+      setIsCheckingSession(false);
     }
-  });
+  };
 
   const handleLogin = (user) => {
-    setGoogleUser(user);
+    setCurrentUser(user);
   };
 
-  const handleLogout = () => {
-    localStorage.removeItem('libri_google_user');
-    if (window.google && window.google.accounts) {
-      window.google.accounts.id.disableAutoSelect();
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin'
+      });
+    } catch (error) {
+      console.error('Logout failed:', error);
     }
-    setGoogleUser(null);
+
+    setCurrentUser(null);
   };
 
-  if (!googleUser) {
+  if (isCheckingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
+        Checking your library session...
+      </div>
+    );
+  }
+
+  if (!currentUser) {
     return <LoginPage onLogin={handleLogin} />;
   }
 
-  return <App googleUser={googleUser} onLogout={handleLogout} />;
+  return <App googleUser={currentUser} onLogout={handleLogout} />;
 }
+
 
 function App({ googleUser, onLogout }) {
   // Current user / Persona
   const [users, setUsers] = useState([]);
+  // System Admin user management
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [adminSearch, setAdminSearch] = useState('');
+  const [isLoadingAdminUsers, setIsLoadingAdminUsers] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   // Core Data
   const [books, setBooks] = useState([]);
@@ -242,7 +285,9 @@ function App({ googleUser, onLogout }) {
   const [schoolDonations, setSchoolDonations] = useState([]);
 
   // Navigation & Filtering
-  const [activeTab, setActiveTab] = useState('reading_room'); // default to 'reading_room'
+  const [activeTab, setActiveTab] = useState(
+  googleUser?.role === 'admin' ? 'admin_dashboard' : 'reading_room'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('All');
   const [selectedType, setSelectedType] = useState('All');
@@ -301,11 +346,17 @@ function App({ googleUser, onLogout }) {
   }, [searchQuery, selectedGenre, selectedType, selectedStatus]);
 
   useEffect(() => {
-    if (currentUser) {
-      loadUserData();
-    }
-  }, [currentUser, activeTab]);
+  if (currentUser) {
+    loadUserData();
 
+    if (
+      currentUser.role === 'admin' &&
+      activeTab === 'admin_dashboard'
+    ) {
+      loadAdminUsers();
+    }
+  }
+}, [currentUser?.id, activeTab]);
   // Handle SpeechSynthesis cleanup
   useEffect(() => {
     return () => {
@@ -315,26 +366,70 @@ function App({ googleUser, onLogout }) {
     };
   }, [readingBook, currentChapterIndex]);
 
-  const loadUsers = async () => {
-    try {
-      const res = await fetch('/api/stats/users');
-      const data = await res.json();
-      setUsers(data);
-      if (!currentUser) {
-        // Prefer setting currentUser to match the Google user's email if found,
-        // otherwise use the first library user as the default session
-        const matched = data.find(u => u.email === googleUser.email);
-        setCurrentUser(matched || {
-          ...data[0],
-          name: googleUser.name,
-          email: googleUser.email,
-          avatar: googleUser.avatar,
-        });
-      }
-    } catch (err) {
-      console.error(err);
+ const loadUsers = async () => {
+  // The authenticated account comes from /api/auth/me.
+  // Never select another user from the database as a fallback.
+  setCurrentUser(googleUser);
+};
+// Load all registered users for System Admin only
+const loadAdminUsers = async () => {
+  if (currentUser?.role !== 'admin') return;
+
+  setIsLoadingAdminUsers(true);
+
+  try {
+    const response = await fetch('/api/stats/users', {
+      credentials: 'same-origin'
+    });
+
+    if (!response.ok) {
+      throw new Error(`Failed to load users: ${response.status}`);
     }
-  };
+
+    const data = await response.json();
+    setAdminUsers(data);
+  } catch (error) {
+    console.error('Admin user loading failed:', error);
+    showToast('Unable to load registered users', 'error');
+  } finally {
+    setIsLoadingAdminUsers(false);
+  }
+};
+
+const updateUserStatus = async (userId, currentStatus) => {
+  const nextStatus = currentStatus === 'frozen' ? 'active' : 'frozen';
+
+  const action = nextStatus === 'frozen' ? 'freeze' : 'unfreeze';
+
+  if (!window.confirm(`Are you sure you want to ${action} this account?`)) {
+    return;
+  }
+
+  try {
+    const response = await fetch(`/api/stats/users/${userId}/status`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        account_status: nextStatus
+      })
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || 'Unable to update account status.');
+    }
+
+    showToast(result.message, 'success');
+    await loadAdminUsers();
+  } catch (error) {
+    console.error('Account status update failed:', error);
+    showToast(error.message, 'error');
+  }
+};
 
   const loadStats = async () => {
     try {
@@ -385,7 +480,7 @@ function App({ googleUser, onLogout }) {
       const exchangesRes = await fetch(`/api/exchanges?user_id=${currentUser.id}`);
       setMyExchanges(await exchangesRes.json());
 
-      if (currentUser.role === 'school_admin' || currentUser.role === 'admin') {
+      if (currentUser.role === 'librarian' || currentUser.role === 'admin') {
         const donationsRes = await fetch(`/api/donations?school_id=${currentUser.id}`);
         setSchoolDonations(await donationsRes.json());
       }
@@ -645,7 +740,11 @@ function App({ googleUser, onLogout }) {
 
             {/* Navigation Tabs */}
             <nav className="hidden md:flex items-center space-x-1">
+              {currentUser && (currentUser.role === 'reader' || currentUser.role === 'librarian') && (
+                <>
+              
               <button
+                
                 onClick={() => setActiveTab('reading_room')}
                 className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 ${
                   activeTab === 'reading_room'
@@ -708,8 +807,10 @@ function App({ googleUser, onLogout }) {
                   </span>
                 )}
               </button>
+              </>
+            )}
 
-              {currentUser && (currentUser.role === 'school_admin' || currentUser.role === 'admin') && (
+              {currentUser && currentUser.role === 'librarian' && (
                 <button
                   onClick={() => setActiveTab('librarian_portal')}
                   className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition ${
@@ -721,10 +822,23 @@ function App({ googleUser, onLogout }) {
                   🏫 Librarian Portal
                 </button>
               )}
+              {currentUser && currentUser.role === 'admin' && (
+               <button
+                  onClick={() => setActiveTab('admin_dashboard')}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition ${
+                    activeTab === 'admin_dashboard'
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : 'text-indigo-600 hover:text-indigo-900 hover:bg-indigo-50'
+                  }`}
+                >
+                 🛡️ System Admin
+                </button>
+               )}
             </nav>
 
-            {/* Right: Add Book + Google User Info + Sign Out */}
+            {/* Right: Add Book + Account Info + Sign Out */}
             <div className="flex items-center gap-3">
+              {currentUser && (currentUser.role === 'reader' || currentUser.role === 'librarian') && (
               <button
                 onClick={() => setIsAddBookModalOpen(true)}
                 className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg shadow-sm shadow-emerald-200 transition"
@@ -732,8 +846,9 @@ function App({ googleUser, onLogout }) {
                 <span>➕</span>
                 <span>Share a Book</span>
               </button>
+              )}
 
-              {/* Signed-in Google User + Persona Switcher */}
+              {/* Signed-in Account */}
               <div className="relative group">
                 {/* Google User Badge */}
                 <div className="flex items-center gap-2.5 p-1.5 pr-3 bg-slate-100 hover:bg-slate-200 rounded-full cursor-pointer transition">
@@ -746,7 +861,7 @@ function App({ googleUser, onLogout }) {
                   <div className="text-left hidden lg:block">
                     <p className="text-xs font-bold text-slate-800 leading-tight">{googleUser.name}</p>
                     <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
-                      {googleUser.isGoogleUser ? <span title="Signed in with Google">🔵 Google</span> : <span>🚀 Demo</span>}
+                      <span className="capitalize">{currentUser?.role || 'reader'}</span>
                       {currentUser && <span className="ml-1">• ✨ {currentUser.credits} Credits</span>}
                     </p>
                   </div>
@@ -771,30 +886,7 @@ function App({ googleUser, onLogout }) {
                     </div>
                   </div>
 
-                  {/* Library Role Switcher */}
-                  <div className="px-2 py-1 mb-1">
-                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">Switch Library Role (Demo)</p>
-                  </div>
-                  {users.map(u => (
-                    <div
-                      key={u.id}
-                      onClick={() => setCurrentUser({ ...u, name: googleUser.name, avatar: googleUser.avatar })}
-                      className={`flex items-center gap-3 p-2 rounded-xl cursor-pointer transition ${
-                        currentUser && currentUser.id === u.id ? 'bg-emerald-50 border border-emerald-200' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="w-7 h-7 rounded-full bg-emerald-100 flex items-center justify-center text-sm">
-                        {u.role === 'school_admin' ? '🏫' : u.role === 'admin' ? '⚙️' : '👤'}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-semibold text-slate-700 truncate">{u.role === 'school_admin' ? u.institution || u.name : u.name}</p>
-                        <p className="text-[10px] text-slate-400 capitalize">{u.role.replace('_', ' ')} • {u.credits} credits</p>
-                      </div>
-                      {currentUser && currentUser.id === u.id && (
-                        <span className="text-emerald-600 text-[10px] font-bold">Active</span>
-                      )}
-                    </div>
-                  ))}
+                  
 
                   {/* Sign Out Button */}
                   <div className="mt-3 pt-3 border-t border-slate-100">
@@ -1353,7 +1445,7 @@ function App({ googleUser, onLogout }) {
         )}
 
         {/* Tab 5: School Librarian Portal */}
-        {activeTab === 'librarian_portal' && currentUser && (currentUser.role === 'school_admin' || currentUser.role === 'admin') && (
+        {activeTab === 'librarian_portal' && currentUser?.role === 'librarian' && (
           <div className="space-y-8">
             <div className="bg-purple-900 rounded-2xl p-6 text-white shadow-sm flex items-center justify-between">
               <div>
@@ -1409,6 +1501,180 @@ function App({ googleUser, onLogout }) {
             </div>
           </div>
         )}
+
+        {/* System Admin Dashboard */}
+        {activeTab === 'admin_dashboard' && currentUser?.role === 'admin' && (
+          <div className="space-y-8">
+
+            {/* Header */}
+            <div className="bg-gradient-to-r from-slate-900 via-indigo-950 to-indigo-800 rounded-2xl p-7 text-white shadow-lg">
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-200">
+                Platform Administration
+              </span>
+              <h2 className="text-3xl font-extrabold mt-2">
+                System Admin Dashboard
+              </h2>
+              <p className="text-indigo-200 text-sm mt-2">
+                Manage users and monitor the Digital Public Library platform.
+              </p>
+            </div>
+
+            {/* User Statistics */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              {[
+                {
+                  label: 'Total Users',
+                  count: adminUsers.length,
+                  color: 'indigo'
+                },
+                {
+                  label: 'Readers',
+                  count: adminUsers.filter(u => u.role === 'reader').length,
+                  color: 'emerald'
+                },
+                {
+                  label: 'Librarians',
+                  count: adminUsers.filter(u => u.role === 'librarian').length,
+                  color: 'purple'
+                },
+                {
+                  label: 'Administrators',
+                  count: adminUsers.filter(u => u.role === 'admin').length,
+                  color: 'amber'
+                }
+              ].map(item => (
+                <div
+                  key={item.label}
+                  className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm"
+                >
+                  <p className="text-sm font-medium text-slate-500">
+                    {item.label}
+                  </p>
+                  <p className="text-3xl font-extrabold text-slate-900 mt-2">
+                    {item.count}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* User Management */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">
+                    User Management
+                  </h3>
+                  <p className="text-sm text-slate-500 mt-1">
+                    View registered Readers, Librarians and Administrators.
+                  </p>
+                </div>
+
+                <button
+                  onClick={loadAdminUsers}
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-semibold"
+                >
+                  Refresh Users
+                </button>
+              </div>
+
+              <div className="p-5">
+                <input
+                  type="text"
+                  value={adminSearch}
+                  onChange={e => setAdminSearch(e.target.value)}
+                  placeholder="Search by name, email or role..."
+                  className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+
+                {isLoadingAdminUsers ? (
+                  <p className="text-center py-10 text-slate-500">
+                    Loading registered users...
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto mt-5">
+                    <table className="w-full text-left text-sm">
+                      <thead className="bg-slate-50 text-slate-600">
+                        <tr>
+                          <th className="p-3">ID</th>
+                          <th className="p-3">Name</th>
+                          <th className="p-3">Email</th>
+                          <th className="p-3">Role</th>
+                          <th className="p-3">Institution</th>
+                          <th className="p-3">Credits</th>
+                          <th className="p-3">Account Status</th>
+                          <th className="p-3">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {adminUsers
+                          .filter(user => {
+                            const query = adminSearch.toLowerCase();
+                            return (
+                              (user.name || '').toLowerCase().includes(query) ||
+                              (user.email || '').toLowerCase().includes(query) ||
+                              (user.role || '').toLowerCase().includes(query)
+                            );
+                          })
+                          .map(user => (
+                            <tr key={user.id} className="hover:bg-slate-50">
+                              <td className="p-3">{user.id}</td>
+                              <td className="p-3 font-semibold text-slate-900">
+                                {user.name}
+                              </td>
+                              <td className="p-3 text-slate-600">
+                                {user.email}
+                              </td>
+                              <td className="p-3">
+                                <span className="px-2 py-1 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold capitalize">
+                                  {user.role}
+                                </span>
+                              </td>
+                              <td className="p-3 text-slate-600">
+                                {user.institution || '—'}
+                              </td>
+                              <td className="p-3">{user.credits ?? 0}</td>
+                              <td className="p-3">
+                                <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                  user.account_status === 'frozen'
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-green-100 text-green-700'
+                                }`}>
+                                  {user.account_status === 'frozen' ? 'Frozen' : 'Active'}
+                                </span>
+                              </td>
+
+                              <td className="p-3">
+                                {user.role !== 'admin' && (
+                                  <button
+                                    onClick={() => updateUserStatus(user.id, user.account_status)}
+                                    className={`px-3 py-2 rounded-lg text-xs font-semibold text-white ${
+                                      user.account_status === 'frozen'
+                                        ? 'bg-green-600 hover:bg-green-700'
+                                        : 'bg-red-600 hover:bg-red-700'
+                                  }`}
+                                >
+                                  {user.account_status === 'frozen' ? 'Unfreeze' : 'Freeze'}
+                                </button>
+                              )}
+                            </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+
+                    {adminUsers.length === 0 && (
+                      <p className="text-center py-8 text-slate-500">
+                        No registered users found.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        
       </main>
 
       {/* ============================================================ */}
@@ -1969,14 +2235,14 @@ function AddBookModal({ currentUser, onClose, onSuccess }) {
 
 // Subcomponent: Donate Modal
 function DonateModal({ currentUser, users, onClose, onSuccess }) {
-  const [schoolId, setSchoolId] = useState(users.find(u => u.role === 'school_admin')?.id || 3);
+  const [schoolId, setSchoolId] = useState(users.find(u => u.role === 'librarian')?.id || 3);
   const [bookTitle, setBookTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [genre, setGenre] = useState('Children / Fiction');
   const [quantity, setQuantity] = useState(1);
   const [condition, setCondition] = useState('Like New');
 
-  const schools = users.filter(u => u.role === 'school_admin');
+  const schools = users.filter(u => u.role === 'librarian');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
