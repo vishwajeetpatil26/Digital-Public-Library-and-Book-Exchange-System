@@ -9,12 +9,15 @@ function LoginPage({ onLogin }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [role, setRole] = useState('reader');
+  const [institution, setInstitution] = useState('');
+  const [success, setSuccess] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
-
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
+    setSuccess('');
     setIsLoading(true);
 
     try {
@@ -23,7 +26,7 @@ function LoginPage({ onLogin }) {
         : '/api/auth/login';
 
       const body = isRegister
-        ? { name, email, password }
+        ? { name, email, password, role, institution}
         : { email, password };
 
       const response = await fetch(endpoint, {
@@ -37,6 +40,15 @@ function LoginPage({ onLogin }) {
 
       if (!response.ok) {
         throw new Error(data.error || 'Authentication failed.');
+     }
+
+      if (isRegister && role === 'librarian') {
+          setSuccess(data.message || 'Your librarian application has been submitted. Please wait for System Admin approval.');
+          setIsRegister(false);
+          setPassword('');
+          setRole('reader');
+          setInstitution('');
+          return;
       }
 
       onLogin(data.user);
@@ -113,6 +125,44 @@ function LoginPage({ onLogin }) {
                   />
                 </div>
               )}
+              {isRegister && (
+                <>
+                 <div>
+                   <label className="block text-sm font-semibold text-slate-700 mb-1">
+                      Account Type
+                   </label>
+                   <select
+                      value={role}
+                      onChange={(e) => setRole(e.target.value)}
+                      className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+                   >
+                      <option value="reader">Reader</option>
+                      <option value="librarian">Librarian</option>
+                   </select>
+                 </div>
+
+             {role === 'librarian' && (
+                <div>
+                  <label className="block text-sm font-semibold text-slate-700 mb-1">
+                    Institution Name
+                 </label>
+                 <input
+                    type="text"
+                    required
+                    minLength="2"
+                    maxLength="150"
+                    value={institution}
+                    onChange={(e) => setInstitution(e.target.value)}
+                    placeholder="Enter your school or library name"
+                    className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
+                 />
+                 <p className="text-xs text-amber-700 mt-2">
+                    Librarian accounts require System Admin approval before access is granted.
+                 </p>
+               </div>
+             )}
+           </>
+         )}
 
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-1">
@@ -146,6 +196,11 @@ function LoginPage({ onLogin }) {
                   className="w-full px-4 py-3 border border-slate-200 rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
+              {success && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-700">
+                  {success}
+                </div>
+              )}
 
               {error && (
                 <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-sm text-rose-700">
@@ -187,7 +242,7 @@ function LoginPage({ onLogin }) {
 
             <p className="text-[11px] text-slate-400 text-center mt-5 leading-relaxed">
               By continuing, you agree to use this platform for community reading and book sharing.
-              New accounts are registered as readers.
+              Readers can access their accounts immediately. Librarian accounts require System Admin approval.
             </p>
           </div>
 

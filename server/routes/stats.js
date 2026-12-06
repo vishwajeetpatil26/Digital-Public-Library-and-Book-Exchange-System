@@ -1,7 +1,7 @@
 
 const express = require('express');
 const router = express.Router();
-const { db } = require('../database');
+const { pool } = require('../postgres');
 const { requireAuth } = require('../auth');
 
 // Only System Admin can access platform-wide user management.
@@ -16,31 +16,26 @@ function requireAdmin(req, res, next) {
 }
 
 // GET /api/stats - public aggregate statistics
-router.get('/', (req, res) => {
+router.get('/', async (req, res) => {
   try {
-    const totalBooks = db.prepare(
-      'SELECT COUNT(*) as count FROM books'
-    ).get().count;
+    const result = await pool.query(`
+      SELECT
+        (SELECT COUNT(*) FROM books) AS total_books,
+        (SELECT COUNT(*) FROM books WHERE status = 'available') AS available_books,
+        (SELECT COUNT(*) FROM borrow_records WHERE status = 'active') AS active_borrows,
+        (SELECT COUNT(*) FROM exchanges WHERE status = 'completed') AS completed_exchanges,
+        (SELECT COALESCE(SUM(quantity), 0) FROM donations) AS total_donations,
+        (SELECT COUNT(*) FROM users) AS total_users
+    `);
 
-    const availableBooks = db.prepare(
-      "SELECT COUNT(*) as count FROM books WHERE status = 'available'"
-    ).get().count;
+    const stats = result.rows[0];
 
-    const activeBorrows = db.prepare(
-      "SELECT COUNT(*) as count FROM borrow_records WHERE status = 'active'"
-    ).get().count;
-
-    const completedExchanges = db.prepare(
-      "SELECT COUNT(*) as count FROM exchanges WHERE status = 'completed'"
-    ).get().count;
-
-    const totalDonations = db.prepare(
-      'SELECT COALESCE(SUM(quantity), 0) as total_copies FROM donations'
-    ).get();
-
-    const totalUsers = db.prepare(
-      'SELECT COUNT(*) as count FROM users'
-    ).get().count;
+    const totalBooks = Number(stats.total_books);
+    const availableBooks = Number(stats.available_books);
+    const activeBorrows = Number(stats.active_borrows);
+    const completedExchanges = Number(stats.completed_exchanges);
+    const totalDonations = Number(stats.total_donations);
+    const totalUsers = Number(stats.total_users);
 
     const booksCirculated =
       totalBooks + activeBorrows + (completedExchanges * 2);
@@ -50,7 +45,7 @@ router.get('/', (req, res) => {
       availableBooks,
       activeBorrows,
       completedExchanges,
-      totalDonations: totalDonations.total_copies,
+      totalDonations,
       totalUsers,
       booksCirculated,
       treesPreserved: (booksCirculated * 0.02).toFixed(1),
@@ -65,31 +60,35 @@ router.get('/', (req, res) => {
 });
 
 // GET /api/stats/users - System Admin only
-router.get('/users', requireAuth, requireAdmin, (req, res) => {
+router.get('/users', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const users = db.prepare(`
+    const result = await pool.query(`
       SELECT
         id, name, email, role, institution, credits, avatar,
         account_status
       FROM users
       ORDER BY id ASC
-    `).all();
+    `);
 
-    res.json(users);
+    res.json(result.rows);
   } catch (err) {
     console.error('Error fetching users:', err);
-    res.status(500).json({ error: 'Failed to fetch users' });
+    res.status(500).json({
+      error: 'Failed to fetch users'
+    });
   }
 });
 
 // GET /api/stats/users/:id
 // A user can view their own profile; System Admin can view any profile.
-router.get('/users/:id', requireAuth, (req, res) => {
+router.get('/users/:id', requireAuth, async (req, res) => {
   try {
     const userId = Number(req.params.id);
 
     if (!Number.isSafeInteger(userId) || userId <= 0) {
-      return res.status(400).json({ error: 'Invalid user ID.' });
+      return res.status(400).json({
+        error: 'Invalid user ID.'
+      });
     }
 
     if (req.user.role !== 'admin' && req.user.id !== userId) {
@@ -98,32 +97,42 @@ router.get('/users/:id', requireAuth, (req, res) => {
       });
     }
 
-    const user = db.prepare(`
+    const result = await pool.query(`
       SELECT
         id, name, email, role, institution, credits, avatar
       FROM users
-      WHERE id = ?
-    `).get(userId);
+      WHERE id = $1
+    `, [userId]);
+
+    const user = result.rows[0];
 
     if (!user) {
-      return res.status(404).json({ error: 'User not found' });
+      return res.status(404).json({
+        error: 'User not found'
+      });
     }
 
     res.json(user);
   } catch (err) {
     console.error('Error fetching user:', err);
-    res.status(500).json({ error: 'Failed to fetch user' });
+    res.status(500).json({
+      error: 'Failed to fetch user'
+    });
   }
 });
 
 // PATCH /api/stats/users/:id/status - Admin freeze/unfreeze
-router.patch('/users/:id/status', requireAuth, requireAdmin, (req, res) => {
+router.patch('/users/:id/status', requireAuth, requireAdmin, async (req, res) => {
+  const client = await pool.connect();
+
   try {
     const userId = Number(req.params.id);
     const { account_status } = req.body;
 
     if (!Number.isSafeInteger(userId) || userId <= 0) {
-      return res.status(400).json({ error: 'Invalid user ID.' });
+      return res.status(400).json({
+        error: 'Invalid user ID.'
+      });
     }
 
     if (!['active', 'frozen'].includes(account_status)) {
@@ -132,38 +141,49 @@ router.patch('/users/:id/status', requireAuth, requireAdmin, (req, res) => {
       });
     }
 
-    const targetUser = db.prepare(
-      'SELECT id, role FROM users WHERE id = ?'
-    ).get(userId);
+    await client.query('BEGIN');
+
+    const result = await client.query(
+      'SELECT id, role FROM users WHERE id = $1 FOR UPDATE',
+      [userId]
+    );
+
+    const targetUser = result.rows[0];
 
     if (!targetUser) {
-      return res.status(404).json({ error: 'User not found.' });
+      await client.query('ROLLBACK');
+      return res.status(404).json({
+        error: 'User not found.'
+      });
     }
 
-    // Prevent an admin from freezing their own account.
     if (userId === req.user.id) {
+      await client.query('ROLLBACK');
       return res.status(400).json({
         error: 'You cannot change your own account status.'
       });
     }
 
-    // Do not allow this endpoint to freeze another System Admin.
     if (targetUser.role === 'admin') {
+      await client.query('ROLLBACK');
       return res.status(403).json({
         error: 'System Admin accounts cannot be frozen here.'
       });
     }
 
-    db.prepare(
-      'UPDATE users SET account_status = ? WHERE id = ?'
-    ).run(account_status, userId);
+    await client.query(
+      'UPDATE users SET account_status = $1 WHERE id = $2',
+      [account_status, userId]
+    );
 
-    // Revoke all existing sessions when freezing.
     if (account_status === 'frozen') {
-      db.prepare(
-        'DELETE FROM auth_sessions WHERE user_id = ?'
-      ).run(userId);
+      await client.query(
+        'DELETE FROM auth_sessions WHERE user_id = $1',
+        [userId]
+      );
     }
+
+    await client.query('COMMIT');
 
     res.json({
       message: account_status === 'frozen'
@@ -173,12 +193,14 @@ router.patch('/users/:id/status', requireAuth, requireAdmin, (req, res) => {
       account_status
     });
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error('Account status update error:', err);
     res.status(500).json({
       error: 'Failed to update account status.'
     });
+  } finally {
+    client.release();
   }
 });
-
 
 module.exports = router;

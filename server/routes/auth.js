@@ -1,7 +1,8 @@
 
 const express = require('express');
 const router = express.Router();
-const { db } = require('../database');
+const { pool } = require('../postgres');
+
 const {
   hashPassword,
   verifyPassword,
@@ -24,61 +25,114 @@ function publicUser(user) {
   };
 }
 
-// Register a new reader account
+// Register a Reader or submit a Librarian application
 router.post('/register', async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email, password, role = 'reader', institution } = req.body;
 
     if (!name || !email || !password) {
-      return res.status(400).json({ error: 'Name, email and password are required.' });
+      return res.status(400).json({
+        error: 'Name, email and password are required.'
+      });
     }
 
-    if (typeof name !== 'string' || typeof email !== 'string' ||
-        typeof password !== 'string') {
+    if (
+      typeof name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof password !== 'string' ||
+      typeof role !== 'string'
+    ) {
       return res.status(400).json({ error: 'Invalid input.' });
     }
 
-    if (name.trim().length < 2 || name.trim().length > 80) {
-      return res.status(400).json({ error: 'Name must contain 2–80 characters.' });
+    if (!['reader', 'librarian'].includes(role)) {
+      return res.status(400).json({
+        error: 'Choose either Reader or Librarian.'
+      });
     }
 
-    if (email.length > 254 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      return res.status(400).json({ error: 'Enter a valid email address.' });
+    if (name.trim().length < 2 || name.trim().length > 80) {
+      return res.status(400).json({
+        error: 'Name must contain 2-80 characters.'
+      });
+    }
+
+    if (
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
+    ) {
+      return res.status(400).json({
+        error: 'Enter a valid email address.'
+      });
     }
 
     if (password.length < 10 || password.length > 128) {
-      return res.status(400).json({ error: 'Password must contain 10–128 characters.' });
+      return res.status(400).json({
+        error: 'Password must contain 10-128 characters.'
+      });
+    }
+
+    let normalizedInstitution = null;
+
+    if (role === 'librarian') {
+      if (
+        typeof institution !== 'string' ||
+        institution.trim().length < 2 ||
+        institution.trim().length > 150
+      ) {
+        return res.status(400).json({
+          error: 'Enter a valid institution name.'
+        });
+      }
+
+      normalizedInstitution = institution.trim();
     }
 
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (db.prepare('SELECT id FROM users WHERE email = ?').get(normalizedEmail)) {
-      return res.status(409).json({ error: 'An account with this email already exists.' });
-    }
-
     const passwordHash = await hashPassword(password);
 
-    const result = db.prepare(`
-      INSERT INTO users (name, email, role, credits, password_hash)
-      VALUES (?, ?, 'reader', 10, ?)
-    `).run(name.trim(), normalizedEmail, passwordHash);
+    const result = await pool.query(
+      `INSERT INTO users
+       (name, email, role, institution, credits, password_hash, account_status)
+       VALUES ($1, $2, $3, $4, 10, $5, $6)
+       RETURNING id, name, email, role, institution, credits, avatar, account_status`,
+      [
+        name.trim(),
+        normalizedEmail,
+        role,
+        normalizedInstitution,
+        passwordHash,
+        role === 'librarian' ? 'pending' : 'active'
+      ]
+    );
 
-    createSession(Number(result.lastInsertRowid), res);
+    const user = result.rows[0];
 
-    const user = db.prepare(`
-      SELECT id, name, email, role, institution, credits, avatar
-      FROM users WHERE id = ?
-    `).get(Number(result.lastInsertRowid));
+    // Librarian applications must be approved before login.
+    if (role === 'librarian') {
+      return res.status(202).json({
+        message: 'Your librarian application has been submitted. You can sign in after System Admin approval.'
+      });
+    }
 
-    res.status(201).json({ user });
+    // Readers can sign in immediately.
+    await createSession(user.id, res);
+
+    return res.status(201).json({
+      user: publicUser(user)
+    });
   } catch (error) {
-    if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
-      return res.status(409).json({ error: 'An account with this email already exists.' });
+    if (error.code === '23505') {
+      return res.status(409).json({
+        error: 'An account with this email already exists.'
+      });
     }
 
     console.error('Registration error:', error);
-    res.status(500).json({ error: 'Could not create account.' });
+    return res.status(500).json({
+      error: 'Could not create account.'
+    });
   }
 });
 
@@ -88,28 +142,44 @@ router.post('/login', async (req, res) => {
     const { email, password } = req.body;
 
     if (typeof email !== 'string' || typeof password !== 'string') {
-      return res.status(400).json({ error: 'Email and password are required.' });
+      return res.status(400).json({
+        error: 'Email and password are required.'
+      });
     }
 
-    const user = db.prepare(`
-      SELECT * FROM users WHERE email = ?
-    `).get(email.trim().toLowerCase());
+    const result = await pool.query(
+      'SELECT * FROM users WHERE email = $1',
+      [email.trim().toLowerCase()]
+    );
+
+    const user = result.rows[0];
 
     if (!user || !(await verifyPassword(password, user.password_hash))) {
-       return res.status(401).json({ error: 'Invalid email or password.' });
+      return res.status(401).json({
+        error: 'Invalid email or password.'
+      });
+    }
+
+    if (user.account_status === 'pending') {
+      return res.status(403).json({
+        error: 'Your librarian application is awaiting System Admin approval.'
+      });
     }
 
     if (user.account_status === 'frozen') {
-       return res.status(403).json({
-          error: 'Your account has been frozen. Please contact the administrator.'
-       });
+      return res.status(403).json({
+        error: 'Your account has been frozen. Please contact the administrator.'
+      });
     }
 
-    createSession(user.id, res);
+    await createSession(user.id, res);
+
     res.json({ user: publicUser(user) });
   } catch (error) {
     console.error('Login error:', error);
-    res.status(500).json({ error: 'Could not sign in.' });
+    res.status(500).json({
+      error: 'Could not sign in.'
+    });
   }
 });
 
@@ -119,16 +189,23 @@ router.get('/me', requireAuth, (req, res) => {
 });
 
 // Logout and revoke the current session
-router.post('/logout', (req, res) => {
-  const token = getCookie(req, 'library_session');
+router.post('/logout', async (req, res) => {
+  try {
+    const token = getCookie(req, 'library_session');
 
-  if (token) {
-    db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?')
-      .run(hashToken(token));
+    if (token) {
+      await pool.query(
+        'DELETE FROM auth_sessions WHERE token_hash = $1',
+        [hashToken(token)]
+      );
+    }
+
+    clearSessionCookie(res);
+    res.json({ message: 'Signed out successfully.' });
+  } catch (error) {
+    console.error('Logout error:', error);
+    res.status(500).json({ error: 'Could not sign out.' });
   }
-
-  clearSessionCookie(res);
-  res.json({ message: 'Signed out successfully.' });
 });
 
 module.exports = router;

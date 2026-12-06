@@ -1,7 +1,7 @@
 
 const crypto = require('crypto');
 const { promisify } = require('util');
-const { db } = require('./database');
+const { pool } = require('./postgres');
 
 const scrypt = promisify(crypto.scrypt);
 const SESSION_DURATION = 7 * 24 * 60 * 60 * 1000;
@@ -61,20 +61,21 @@ function clearSessionCookie(res) {
   );
 }
 
-function createSession(userId, res) {
+async function createSession(userId, res) {
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = hashToken(token);
-  const expiresAt = new Date(Date.now() + SESSION_DURATION).toISOString();
+  const expiresAt = new Date(Date.now() + SESSION_DURATION);
 
-  db.prepare(`
-    INSERT INTO auth_sessions (user_id, token_hash, expires_at)
-    VALUES (?, ?, ?)
-  `).run(userId, tokenHash, expiresAt);
+  await pool.query(
+    `INSERT INTO auth_sessions (user_id, token_hash, expires_at)
+     VALUES ($1, $2, $3)`,
+    [userId, tokenHash, expiresAt]
+  );
 
   setSessionCookie(res, token);
 }
 
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   try {
     const token = getCookie(req, 'library_session');
 
@@ -82,39 +83,48 @@ function requireAuth(req, res, next) {
       return res.status(401).json({ error: 'Please sign in.' });
     }
 
-    const session = db.prepare(`
-      SELECT u.id, u.name, u.email, u.role, u.institution,
-             u.credits, u.avatar, u.account_status,
-             s.id AS session_id
-      FROM auth_sessions s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ?
-        AND s.expires_at > ?
-    `).get(hashToken(token), new Date().toISOString());
+    const result = await pool.query(
+      `SELECT u.id, u.name, u.email, u.role, u.institution,
+              u.credits, u.avatar, u.account_status,
+              s.id AS session_id
+       FROM auth_sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = $1
+         AND s.expires_at > CURRENT_TIMESTAMP`,
+      [hashToken(token)]
+    );
+
+    const session = result.rows[0];
 
     if (!session) {
       clearSessionCookie(res);
-      return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+      return res.status(401).json({
+        error: 'Session expired. Please sign in again.'
+      });
     }
 
     if (session.account_status === 'frozen') {
-      db.prepare('DELETE FROM auth_sessions WHERE user_id = ?')
-        .run(session.id);
+      await pool.query(
+        'DELETE FROM auth_sessions WHERE user_id = $1',
+        [session.id]
+      );
 
       clearSessionCookie(res);
       return res.status(403).json({
-      error: 'Your account has been frozen. Please contact the administrator.'
+        error: 'Your account has been frozen. Please contact the administrator.'
       });
     }
 
     delete session.account_status;
-
     delete session.session_id;
+
     req.user = session;
     next();
   } catch (error) {
     console.error('Authentication error:', error);
-    res.status(500).json({ error: 'Authentication failed.' });
+    return res.status(500).json({
+      error: 'Authentication failed.'
+    });
   }
 }
 
